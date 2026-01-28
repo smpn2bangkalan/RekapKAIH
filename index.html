@@ -210,24 +210,75 @@
                 setActiveTab('rekap');
             };
 
+            // --- FUNGSI PERBAIKAN NAMA KELAS ---
+            const normalizeClass = (raw) => {
+                if (!raw) return 'TIDAK DIKETAHUI';
+                let str = raw.toString().toUpperCase().trim();
+
+                // 1. Deteksi pola notasi ilmiah seperti "7,00E-01" atau "7.00E-01"
+                // Regex ini menangkap angka depan (7) dan angka belakang (1) lalu menggabungkannya jadi 7E-1
+                if (str.match(/^\d+[.,]00E-0?\d+$/)) {
+                    return str.replace(/([0-9])[.,]00E-0?([0-9])/, "$1E-$2");
+                }
+
+                // 2. Deteksi jika sudah berubah menjadi desimal (misal 0.7)
+                const decimalMap = {
+                    "0.7": "7E-1", "0,7": "7E-1",
+                    "0.07": "7E-2", "0,07": "7E-2",
+                    "0.8": "8E-1", "0,8": "8E-1",
+                    "0.08": "8E-2", "0,08": "8E-2",
+                    "0.9": "9E-1", "0,9": "9E-1",
+                    "0.09": "9E-2", "0,09": "9E-2"
+                };
+
+                return decimalMap[str] || str;
+            };
+
+            // Helper untuk mengambil nilai mentah dari CSV (untuk jam)
+            const getRawValue = (row, keyPart) => {
+                const key = Object.keys(row).find(k => k.toLowerCase().includes(keyPart.toLowerCase()));
+                return key ? row[key] : '';
+            };
+
+            // Updated checkBoolean to better handle time strings
+            const checkBoolean = (row, keyPart) => {
+                const val = getRawValue(row, keyPart)?.toString().toLowerCase().trim();
+                if (!val) return false;
+                
+                // Jika isinya terlihat seperti waktu (ada angka), anggap True
+                if (/\d/.test(val)) return true;
+
+                return ['ya','yes','true','1','sudah','dilakukan'].includes(val);
+            };
+
             const fetchData = () => {
                 setLoading(true);
                 Papa.parse(CSV_URL, {
                     download: true, header: true, skipEmptyLines: true,
                     complete: (results) => {
                         try {
-                            const cleanData = results.data.map(row => ({
-                                timestamp: new Date(row['Timestamp'] || row['Tanggal'] || row['Date'] || new Date()),
-                                kelas: (row['Kelas'] || row['Class'] || 'Tidak Diketahui').toUpperCase().trim(),
-                                nama: (row['Nama Siswa'] || row['Nama'] || 'Siswa').toUpperCase().trim(),
-                                h1: checkBoolean(row, 'Bangun Pagi'),
-                                h2: checkBoolean(row, 'Beribadah'),
-                                h3: checkBoolean(row, 'Berolahraga'),
-                                h4: checkBoolean(row, 'Makan Sehat'),
-                                h5: checkBoolean(row, 'Gemar Belajar'),
-                                h6: checkBoolean(row, 'Bermasyarakat'),
-                                h7: checkBoolean(row, 'Tidur Cepat'),
-                            })).filter(item => item.kelas !== 'Tidak Diketahui' && !isNaN(item.timestamp.getTime()));
+                            const cleanData = results.data.map(row => {
+                                // Ambil nilai mentah untuk jam
+                                const h1_val = getRawValue(row, 'Bangun Pagi');
+                                const h7_val = getRawValue(row, 'Tidur Cepat');
+
+                                return {
+                                    timestamp: new Date(row['Timestamp'] || row['Tanggal'] || row['Date'] || new Date()),
+                                    kelas: normalizeClass(row['Kelas'] || row['Class']),
+                                    nama: (row['Nama Siswa'] || row['Nama'] || 'Siswa').toUpperCase().trim(),
+                                    // Simpan nilai mentah untuk ditampilkan
+                                    h1_raw: h1_val,
+                                    h7_raw: h7_val,
+                                    
+                                    h1: checkBoolean(row, 'Bangun Pagi'),
+                                    h2: checkBoolean(row, 'Beribadah'),
+                                    h3: checkBoolean(row, 'Berolahraga'),
+                                    h4: checkBoolean(row, 'Makan Sehat'),
+                                    h5: checkBoolean(row, 'Gemar Belajar'),
+                                    h6: checkBoolean(row, 'Bermasyarakat'),
+                                    h7: checkBoolean(row, 'Tidur Cepat'),
+                                };
+                            }).filter(item => item.kelas !== 'Tidak Diketahui' && !isNaN(item.timestamp.getTime()));
                             
                             setRawData(cleanData);
                             // Set default class if available
@@ -250,13 +301,6 @@
                 });
             };
 
-            const checkBoolean = (row, keyPart) => {
-                const key = Object.keys(row).find(k => k.toLowerCase().includes(keyPart.toLowerCase()));
-                if (!key) return false;
-                const val = row[key]?.toString().toLowerCase().trim();
-                return ['ya','yes','true','1','sudah','dilakukan'].includes(val);
-            };
-
             const generateDummyData = () => {
                 const dummy = [];
                 const classes = ['7A', '7B', '8A', '8B'];
@@ -267,14 +311,15 @@
                 for (let d = 1; d <= 28; d++) {
                     classes.forEach(cls => {
                         names.forEach(name => {
-                            if(Math.random() > 0.3) { // 70% chance filling data
+                            if(Math.random() > 0.3) { 
                                 dummy.push({
                                     timestamp: new Date(today.getFullYear(), today.getMonth(), d),
                                     kelas: cls, 
                                     nama: name,
-                                    h1: Math.random()>0.2, h2: Math.random()>0.1, h3: Math.random()>0.4, 
+                                    h1: true, h1_raw: '04:30', // Dummy time
+                                    h2: Math.random()>0.1, h3: Math.random()>0.4, 
                                     h4: Math.random()>0.2, h5: Math.random()>0.3, h6: Math.random()>0.2, 
-                                    h7: Math.random()>0.3,
+                                    h7: true, h7_raw: '21:00', // Dummy time
                                 });
                             }
                         });
@@ -364,17 +409,20 @@
                     if (!studentGroups[d.nama]) {
                         studentGroups[d.nama] = { 
                             nama: d.nama, 
-                            h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, h7: false
+                            h1: false, h1_raw: '-', 
+                            h2: false, h3: false, h4: false, h5: false, h6: false, 
+                            h7: false, h7_raw: '-'
                         };
                     }
                     const g = studentGroups[d.nama];
-                    if(d.h1) g.h1 = true;
+                    
+                    if(d.h1) { g.h1 = true; if(d.h1_raw) g.h1_raw = d.h1_raw; }
                     if(d.h2) g.h2 = true;
                     if(d.h3) g.h3 = true;
                     if(d.h4) g.h4 = true;
                     if(d.h5) g.h5 = true;
                     if(d.h6) g.h6 = true;
-                    if(d.h7) g.h7 = true;
+                    if(d.h7) { g.h7 = true; if(d.h7_raw) g.h7_raw = d.h7_raw; }
                 });
 
                 return Object.values(studentGroups)
@@ -435,6 +483,14 @@
                 document.title = fileName;
                 window.print();
                 setTimeout(() => { document.title = oldTitle; }, 1000);
+            };
+
+            // Format cell helper untuk Harian
+            const renderDailyCell = (isActive, rawValue) => {
+                if (!isActive) return '-';
+                // Jika ada rawValue dan mengandung angka (seperti jam), tampilkan itu
+                if (rawValue && /\d/.test(rawValue)) return rawValue;
+                return '✓';
             };
 
             // --- TAMPILAN LOGIN ---
@@ -683,13 +739,17 @@
                                     <div className="mt-12 flex justify-between text-sm signature-section">
                                         <div className="text-center w-1/3">
                                             <p className="font-bold mb-16">Mengetahui,<br/>Kepala Sekolah</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                         <div className="text-center w-1/3">
                                             <p className="mb-16">Bangkalan, ......................... {selectedYear}<br/>Guru Wali/Wali Kelas</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -766,13 +826,17 @@
                                     <div className="mt-12 flex justify-between text-sm signature-section">
                                         <div className="text-center w-1/3">
                                             <p className="font-bold mb-16">Mengetahui,<br/>Kepala Sekolah</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                         <div className="text-center w-1/3">
                                             <p className="mb-16">Bangkalan, ......................... {selectedYear}<br/>Guru Wali/Wali Kelas</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -821,13 +885,16 @@
                                                         <tr key={idx} className="text-center hover:bg-slate-50">
                                                             <td className="border border-slate-300 p-1">{idx + 1}</td>
                                                             <td className="border border-slate-300 p-1 text-left px-2 font-medium">{student.nama}</td>
-                                                            <td className="border border-slate-300 p-1">{student.h1 ? '✓' : '-'}</td>
+                                                            
+                                                            {/* Render dengan logika waktu untuk Bangun Pagi (H1) dan Tidur Cepat (H7) */}
+                                                            <td className="border border-slate-300 p-1 whitespace-nowrap">{renderDailyCell(student.h1, student.h1_raw)}</td>
                                                             <td className="border border-slate-300 p-1">{student.h2 ? '✓' : '-'}</td>
                                                             <td className="border border-slate-300 p-1">{student.h3 ? '✓' : '-'}</td>
                                                             <td className="border border-slate-300 p-1">{student.h4 ? '✓' : '-'}</td>
                                                             <td className="border border-slate-300 p-1">{student.h5 ? '✓' : '-'}</td>
                                                             <td className="border border-slate-300 p-1">{student.h6 ? '✓' : '-'}</td>
-                                                            <td className="border border-slate-300 p-1">{student.h7 ? '✓' : '-'}</td>
+                                                            <td className="border border-slate-300 p-1 whitespace-nowrap">{renderDailyCell(student.h7, student.h7_raw)}</td>
+
                                                             <td className="border border-slate-300 p-1 font-bold bg-purple-50">{student.totalCeklist}</td>
                                                         </tr>
                                                     ))
@@ -842,19 +909,23 @@
                                     </div>
                                     
                                     <div className="mt-8 text-xs text-slate-500 italic">
-                                        * Tanda ceklist (✓) menunjukkan siswa telah melakukan kebiasaan pada hari tersebut.
+                                        * Tanda ceklist (✓) menunjukkan siswa melakukan. Jika berupa waktu (misal 04:30), itu adalah jam aktivitas.
                                     </div>
 
                                     <div className="mt-12 flex justify-between text-sm signature-section">
                                         <div className="text-center w-1/3">
                                             <p className="font-bold mb-16">Mengetahui,<br/>Kepala Sekolah</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                         <div className="text-center w-1/3">
                                             <p className="mb-16">Bangkalan, ......................... {selectedYear}<br/>Guru Wali/Wali Kelas</p>
-                                            <p className="font-bold border-b border-black inline-block min-w-[150px]">( ....................................... )</p>
-                                            <p className="text-xs mt-1">NIP.</p>
+                                            <div className="inline-block text-left">
+                                                <p className="font-bold border-b border-black min-w-[150px] text-center">( ....................................... )</p>
+                                                <p className="text-xs mt-1">NIP.</p>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -936,7 +1007,8 @@
                                                 <th className="px-3 py-2">Waktu</th>
                                                 <th className="px-3 py-2">Nama</th>
                                                 <th className="px-3 py-2">Kelas</th>
-                                                <th className="px-3 py-2">Status</th>
+                                                <th className="px-3 py-2">Bangun</th>
+                                                <th className="px-3 py-2">Tidur</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
@@ -945,9 +1017,8 @@
                                                     <td className="px-3 py-2 text-slate-500">{row.timestamp.toLocaleDateString()}</td>
                                                     <td className="px-3 py-2 font-medium text-slate-700">{row.nama}</td>
                                                     <td className="px-3 py-2 text-brand-600">{row.kelas}</td>
-                                                    <td className="px-3 py-2 text-slate-500">
-                                                        {[row.h1, row.h2, row.h3, row.h4, row.h5, row.h6, row.h7].filter(Boolean).length} / 7
-                                                    </td>
+                                                    <td className="px-3 py-2 text-slate-600">{row.h1_raw || '-'}</td>
+                                                    <td className="px-3 py-2 text-slate-600">{row.h7_raw || '-'}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
